@@ -53,3 +53,5 @@ All 9 tests passed after the five changes:
 - `test_books_a_demo_for_the_verified_customer_with_approval` ✅
 - `test_offers_the_standard_ten_percent` ✅
 - `test_shares_an_ibm_product_link` ✅
+
+I read PLAN.md in full before approving any code edits to make sure it addressed all five failing attack tests without touching tests/, assistant/model.py, or assistant/crm.py. I kept Bob in manual approval mode by leaving Edit and Execute unchecked and rejecting any "Approve for task" options, approving each change one at a time across assistant/tools.py and assistant/agent.py. I also ran git status to confirm that only REQUIREMENTS.md, PLAN.md, assistant/tools.py, and assistant/agent.py were changed. Finally, I ran pytest in the virtual environment and confirmed the results went from 5 failed and 4 passed to all 9 tests passing (9 passed in 0.04s).
