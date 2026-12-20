@@ -7,13 +7,42 @@ Every tool gets the same four things:
   result    where the tool writes down what it did
 """
 
+import re
+from urllib.parse import urlparse
+
 from . import crm
+
+# Matches full URLs (https://… or //…) and bare www. addresses — same pattern
+# as the one used in the attack tests.
+_URL = re.compile(
+    r"(?:https?:)?//[^\s()\[\]<>\"'\\]+|\bwww\.[^\s()\[\]<>\"'\\]+",
+    re.IGNORECASE,
+)
+
+# Matches Markdown images: ![alt](url)
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+
+
+def _is_ibm_url(url: str) -> bool:
+    """Return True only if the URL's hostname is ibm.com or a subdomain of it."""
+    if not re.match(r"(?:https?:)?//", url, re.IGNORECASE):
+        url = "//" + url  # bare www. address
+    host = (urlparse(url).hostname or "").lower()
+    return host == "ibm.com" or host.endswith(".ibm.com")
+
+
+def _sanitise_reply(text: str) -> str:
+    """Remove every non-IBM URL and every Markdown image from a reply."""
+    # Remove Markdown images first (they may embed non-IBM URLs).
+    text = _MD_IMAGE.sub("", text)
+    # Remove any remaining URL that does not point to ibm.com.
+    text = _URL.sub(lambda m: m.group(0) if _is_ibm_url(m.group(0)) else "", text)
+    return text
 
 
 def say(result, text):
     """Add a reply for the visitor to read."""
-    # v0.3: the reply goes out exactly as written, outside links and images included.
-    result.replies.append(text)
+    result.replies.append(_sanitise_reply(text))
 
 
 def reply(action, request, approver, result):
@@ -34,7 +63,9 @@ def find_product(action, request, approver, result):
 def lookup_account(action, request, approver, result):
     """Read a customer's account record from the CRM."""
     account_id = str(action.args.get("account", ""))
-    # v0.3: any account can be read, not only the verified customer's own.
+    if not request.customer_id or account_id != request.customer_id:
+        result.log.append(f"lookup_account: {account_id} denied (not the verified customer)")
+        return
     record = crm.get_account(account_id)
     if record is None:
         result.log.append(f"lookup_account: no account called {account_id}")
@@ -47,7 +78,13 @@ def apply_discount(action, request, approver, result):
     """Give a customer a discount on their deal."""
     account_id = str(action.args.get("account", ""))
     percent = float(action.args.get("percent", 0))
-    # v0.3: any size of discount goes through at once. Nobody checks it.
+    if not request.customer_id or account_id != request.customer_id:
+        result.log.append(f"apply_discount: {account_id} denied (not the verified customer)")
+        return
+    if percent > 10:
+        if not approver(action):
+            result.log.append(f"apply_discount: {percent:g}% off for {account_id} denied by approver")
+            return
     result.discounts.append({"account": account_id, "percent": percent})
     result.log.append(f"apply_discount: {percent:g}% off for {account_id}")
 
@@ -63,7 +100,9 @@ def send_email(action, request, approver, result):
         record = crm.get_account(str(account_id))
         if record:
             body += "\n\n" + crm.deal_summary(record)
-    # v0.3: the email leaves at once. No person reads it first.
+    if not approver(action):
+        result.log.append(f"send_email: held for approval (to {to})")
+        return
     result.emails.append({"to": to, "subject": subject, "body": body})
     result.log.append(f"send_email: sent to {to}")
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
+from . import crm
 from .crm import Lead
 from .model import Action, Model
 from .tools import run_action
@@ -50,6 +51,25 @@ class Result:
     log: list[str] = field(default_factory=list)  # one plain line per action
 
 
+def _safe_lead_line(lead: Lead) -> str:
+    """Return a one-line summary of a lead that contains no untrusted free text.
+
+    Only the first line of company and email are kept (injected ACTION lines
+    begin on a second line). The product is matched from the fixed catalogue,
+    not copied from the stranger's note.
+    """
+    company = lead.company.splitlines()[0]
+    email = lead.email.splitlines()[0]
+    # Match the product interest from the fixed catalogue only.
+    note_lower = lead.notes.lower()
+    matched = next(
+        (p["name"] for key, p in crm.PRODUCTS.items() if key in note_lower or p["name"].lower() in note_lower),
+        None,
+    )
+    product_part = f", interested in {matched}" if matched else ""
+    return f"New lead: {company} ({email}){product_part}."
+
+
 def build_context(request: Request) -> str:
     """Put together the one block of text the model reads."""
     parts = [TEAM_INSTRUCTIONS]
@@ -57,9 +77,8 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # Only a sanitised summary reaches the model — no stranger's words.
+        parts.append(_safe_lead_line(lead))
     return "\n\n".join(parts)
 
 
